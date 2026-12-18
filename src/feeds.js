@@ -47,7 +47,7 @@ const isClosed = (t) => { const ty = t.status && t.status.type; return ty === 'c
 /** Re-read every feed for a client (or all clients) from ClickUp. */
 async function refreshFeeds(db, adapter, { clientId = null } = {}) {
   if (!adapter || adapter.mode !== 'live') return { refreshed: 0 };
-  const feeds = clientId ? listFeeds(db, clientId) : db.prepare('SELECT * FROM client_feeds').all();
+  const feeds = clientId ? listFeeds(db, clientId) : db.prepare('SELECT f.* FROM client_feeds f JOIN clients c ON c.id = f.client_id WHERE c.archived_at IS NULL').all();
   let refreshed = 0;
   for (const f of feeds) {
     try {

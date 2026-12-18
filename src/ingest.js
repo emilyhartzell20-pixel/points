@@ -46,7 +46,7 @@ function matchRecord(db, rec) {
     return { status: 'uncertain', candidates: [...hits.keys()], reason: 'Participants match more than one client' };
   }
   const text = `${rec.title}\n${rec.body}`.toLowerCase();
-  const candidates = db.prepare('SELECT id, name, aliases FROM clients').all()
+  const candidates = db.prepare('SELECT id, name, aliases FROM clients WHERE archived_at IS NULL').all()
     .filter((c) => [c.name, ...JSON.parse(c.aliases)].some((a) => a && text.includes(a.toLowerCase()))).map((c) => c.id);
   if (candidates.length) return { status: 'uncertain', candidates, reason: 'Mentions a client name but no participant matches a mapped address or domain' };
   return { status: 'ignored', reason: 'No mapped participant' };
@@ -616,7 +616,8 @@ async function importTrackerFromClickUp(db, { clientId, adapter, actor = 'clicku
 async function mirrorAll(db, adapter, log = console) {
   if (!adapter || adapter.mode !== 'live') return;
   const ids = db.prepare(`SELECT client_id FROM hours_trackers UNION SELECT client_id FROM source_mappings
-    WHERE source_type IN ('clickup_list','clickup_space') AND scope = 'points'`).all().map((r) => r.client_id);
+    WHERE source_type IN ('clickup_list','clickup_space') AND scope = 'points'`).all().map((r) => r.client_id)
+    .filter((id) => !db.prepare('SELECT archived_at FROM clients WHERE id = ?').get(id).archived_at);
   for (const clientId of ids) {
     try { await importTrackerFromClickUp(db, { clientId, adapter, allowEmpty: true }); }
     catch (e) {

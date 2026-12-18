@@ -170,7 +170,7 @@ function createApp({ db, adapters = null, secureCookies = process.env.NODE_ENV =
 
   // ---- staff
   route('GET', '/api/staff/clients', 'staff', ({ res }) => {
-    const rows = db.prepare('SELECT id, slug, name, portal_enabled, pilot FROM clients ORDER BY pilot DESC, name').all();
+    const rows = db.prepare('SELECT id, slug, name, portal_enabled, pilot FROM clients WHERE archived_at IS NULL ORDER BY pilot DESC, name').all();
     send(res, 200, rows.map((c) => ({ ...c, open_suggestions: db.prepare(`SELECT COUNT(*) n FROM suggestions WHERE client_id=? AND status='open'`).get(c.id).n })));
   });
   route('GET', '/api/staff/clients/:id/overview', 'staff', async ({ res, p }) => {
@@ -338,6 +338,16 @@ function createApp({ db, adapters = null, secureCookies = process.env.NODE_ENV =
   });
 
   // ---- clients (customers)
+  route('POST', '/api/staff/clients/:id/archive', 'staff', async ({ res, p, user }) => {
+    admin.archiveClient(db, { clientId: clientExists(int(p.id)), actor: user.email }); send(res, 200, { ok: true });
+  });
+  route('POST', '/api/staff/clients/:id/restore', 'staff', async ({ res, p, user }) => {
+    admin.restoreClient(db, { clientId: clientExists(int(p.id)), actor: user.email }); send(res, 200, { ok: true });
+  });
+  route('POST', '/api/staff/clients/:id/delete', 'staff', async ({ req, res, p, user }) => {
+    const b = await readJson(req);
+    admin.deleteClient(db, { clientId: clientExists(int(p.id)), confirmName: b.confirmName, actor: user.email }); send(res, 200, { ok: true });
+  });
   route('GET', '/api/staff/clients-admin', 'staff', ({ res }) => send(res, 200, admin.listClientsAdmin(db)));
   route('POST', '/api/staff/clients', 'staff', async ({ req, res, user }) => {
     const b = await readJson(req); send(res, 200, admin.createClient(db, { ...b, actor: user.email }));

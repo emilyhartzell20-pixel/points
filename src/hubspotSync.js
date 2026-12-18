@@ -28,7 +28,7 @@ async function syncClient(db, hubspot, clientId, { force = false, actor = 'syste
 
 async function syncAll(db, hubspot) {
   const out = {};
-  for (const { id } of db.prepare('SELECT id FROM clients WHERE hubspot_company_id IS NOT NULL').all()) out[id] = await syncClient(db, hubspot, id);
+  for (const { id } of db.prepare('SELECT id FROM clients WHERE hubspot_company_id IS NOT NULL AND archived_at IS NULL').all()) out[id] = await syncClient(db, hubspot, id);
   return out;
 }
 

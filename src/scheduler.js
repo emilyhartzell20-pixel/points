@@ -11,7 +11,7 @@ async function syncEverything(db, adapters, log = console) {
   for (const [source, types] of Object.entries(SOURCE_TYPES)) {
     const adapter = adapters[source];
     if (!adapter || adapter.mode !== 'live') continue;
-    const clients = db.prepare(`SELECT DISTINCT client_id FROM source_mappings WHERE source_type IN (${types.map(() => '?').join(',')})`).all(...types);
+    const clients = db.prepare(`SELECT DISTINCT m.client_id FROM source_mappings m JOIN clients c ON c.id = m.client_id WHERE c.archived_at IS NULL AND m.source_type IN (${types.map(() => '?').join(',')})`).all(...types);
     for (const { client_id: clientId } of clients) {
       const r = await ingest.syncSource(db, { clientId, source, adapter, actor: 'scheduled-sync' });
       if (r.status === 'failed') log.error(`Scheduled ${source} sync failed for client ${clientId}: ${r.error}`);

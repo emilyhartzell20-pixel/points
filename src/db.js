@@ -301,6 +301,7 @@ function migrate(db) {
     doc_id TEXT NOT NULL UNIQUE, url TEXT, added_by TEXT, refreshed_at TEXT, last_error TEXT, pages INTEGER)`);
   db.exec(`CREATE TABLE IF NOT EXISTS report_pages (client_id INTEGER NOT NULL REFERENCES clients(id), page_id TEXT NOT NULL,
     title TEXT NOT NULL, month TEXT NOT NULL, blocks TEXT NOT NULL, page_updated TEXT, PRIMARY KEY (client_id, page_id))`);
+  if (!has('clients', 'archived_at')) db.exec('ALTER TABLE clients ADD COLUMN archived_at TEXT');
   if (!has('work_items', 'phase')) db.exec('ALTER TABLE work_items ADD COLUMN phase TEXT');
   if (!has('clients', 'unit')) db.exec("ALTER TABLE clients ADD COLUMN unit TEXT NOT NULL DEFAULT 'points'");
   if (!has('invites', 'replaced_at')) db.exec('ALTER TABLE invites ADD COLUMN replaced_at TEXT');

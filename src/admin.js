@@ -314,13 +314,68 @@ function updateClient(db, { clientId, name, aliases, termStart, termEnd, agreeme
 }
 
 function listClientsAdmin(db) {
-  return db.prepare(`SELECT c.id, c.name, c.slug, c.aliases, c.portal_enabled, c.pilot, c.hubspot_company_id, c.unit, k.term_start, k.term_end, k.agreement_ref,
+  return db.prepare(`SELECT c.id, c.name, c.slug, c.aliases, c.portal_enabled, c.pilot, c.hubspot_company_id, c.unit, c.archived_at, k.term_start, k.term_end, k.agreement_ref,
       k.opening_used, k.opening_committed, k.opening_reconciled_at, v.code AS menu_code,
       (SELECT COALESCE(SUM(points),0) FROM allocations a WHERE a.contract_id = k.id) AS allocated,
       (SELECT COUNT(*) FROM users u WHERE u.client_id = c.id) AS logins,
       (SELECT COUNT(*) FROM source_mappings m WHERE m.client_id = c.id) AS sources
     FROM clients c LEFT JOIN contracts k ON k.client_id = c.id AND k.active = 1 LEFT JOIN menu_versions v ON v.id = k.menu_version_id
     ORDER BY c.pilot DESC, c.name`).all().map((c) => ({ ...c, aliases: JSON.parse(c.aliases) }));
+}
+
+// ------------------------------------------------------------------ removing a client
+function getClient(db, clientId) {
+  const c = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+  if (!c) throw new AppError(404, 'Client not found');
+  return c;
+}
+
+/** Remove a client from the app without losing anything: hidden from lists, access off, people signed out, syncing stopped. */
+function archiveClient(db, { clientId, actor }) {
+  const c = getClient(db, clientId);
+  tx(db, () => {
+    db.prepare('UPDATE clients SET archived_at = ?, portal_enabled = 0 WHERE id = ?').run(new Date().toISOString(), clientId);
+    db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE client_id = ?)').run(clientId);
+  });
+  audit(db, { clientId, actor, action: 'client.archive', detail: { name: c.name } });
+}
+
+function restoreClient(db, { clientId, actor }) {
+  const c = getClient(db, clientId);
+  db.prepare('UPDATE clients SET archived_at = NULL WHERE id = ?').run(clientId);
+  audit(db, { clientId, actor, action: 'client.restore', detail: { name: c.name } });
+}
+
+/**
+ * Delete a removed client and everything recorded for them, for good (test clients, duplicates).
+ * Only a removed client can be deleted, and the exact name must be typed to confirm. The audit log keeps a record.
+ */
+function deleteClient(db, { clientId, confirmName, actor }) {
+  const c = getClient(db, clientId);
+  if (!c.archived_at) throw new AppError(409, 'Remove the client first; only a removed client can be deleted for good');
+  if (String(confirmName || '').trim().toLowerCase() !== c.name.trim().toLowerCase()) throw new AppError(400, `Type the client's name (${c.name}) to confirm`);
+  const counts = { work_items: db.prepare('SELECT COUNT(*) n FROM work_items WHERE client_id = ?').get(clientId).n,
+    logins: db.prepare('SELECT COUNT(*) n FROM users WHERE client_id = ?').get(clientId).n };
+  tx(db, () => {
+    const run = (sql) => db.prepare(sql).run(clientId);
+    run('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE client_id = ?)');
+    run('DELETE FROM invites WHERE user_id IN (SELECT id FROM users WHERE client_id = ?)');
+    run('DELETE FROM users WHERE client_id = ?');
+    run('DELETE FROM feed_items WHERE feed_id IN (SELECT id FROM client_feeds WHERE client_id = ?)');
+    for (const t of ['client_feeds', 'report_pages', 'client_reports', 'client_pages', 'client_links', 'hours_trackers']) run(`DELETE FROM ${t} WHERE client_id = ?`);
+    run('DELETE FROM support_hour_entries WHERE bank_id IN (SELECT id FROM support_hour_banks WHERE client_id = ?)');
+    run('DELETE FROM support_hour_banks WHERE client_id = ?');
+    run('DELETE FROM suggestion_evidence WHERE suggestion_id IN (SELECT id FROM suggestions WHERE client_id = ?)');
+    run('DELETE FROM work_item_evidence WHERE work_item_id IN (SELECT id FROM work_items WHERE client_id = ?)');
+    run('UPDATE suggestions SET merged_into = NULL, work_item_id = NULL WHERE client_id = ?');
+    run('DELETE FROM suggestions WHERE client_id = ?');
+    run('DELETE FROM ledger_events WHERE client_id = ?');
+    run('DELETE FROM work_items WHERE client_id = ?');
+    run('DELETE FROM allocations WHERE contract_id IN (SELECT id FROM contracts WHERE client_id = ?)');
+    for (const t of ['contracts', 'source_records', 'source_mappings', 'sync_runs']) run(`DELETE FROM ${t} WHERE client_id = ?`);
+    run('DELETE FROM clients WHERE id = ?');
+    audit(db, { clientId, actor, action: 'client.delete', detail: { name: c.name, ...counts } });
+  });
 }
 
 // ------------------------------------------------------------------ menu import (CSV)
@@ -371,4 +426,4 @@ function createMenuFromTemplate(db, { template, actor }) {
 }
 
 module.exports = { importMenuCsv, createMenuFromTemplate, listStaff, inviteStaff, newStaffLink, removeStaff, createClient, updateClient, listClientsAdmin, listMenus, createMenuVersion, updateMenuVersion, saveMenuItem, deleteMenuItem, assignMenu,
-  listClientUsers, inviteClientUser, newClientLink, removeClientUser, addMapping, removeMapping };
+  archiveClient, restoreClient, deleteClient, listClientUsers, inviteClientUser, newClientLink, removeClientUser, addMapping, removeMapping };

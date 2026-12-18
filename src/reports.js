@@ -133,7 +133,7 @@ function removeReport(db, { clientId, actor }) {
 /** Re-read each linked recap doc from ClickUp (one client, or all). */
 async function refreshReports(db, adapter, { clientId = null } = {}) {
   if (!adapter || adapter.mode !== 'live' || typeof adapter.docPages !== 'function') return { refreshed: 0 };
-  const reports = clientId ? [getReport(db, clientId)].filter(Boolean) : db.prepare('SELECT * FROM client_reports').all();
+  const reports = clientId ? [getReport(db, clientId)].filter(Boolean) : db.prepare('SELECT r.* FROM client_reports r JOIN clients c ON c.id = r.client_id WHERE c.archived_at IS NULL').all();
   let refreshed = 0;
   for (const r of reports) {
     try {

@@ -658,8 +658,31 @@ const STATUS_TEXT = { active: 'Active', invited: 'Invite sent', invite_expired: 
 
 // ------------------------------------------------------------------ admin: clients
 async function renderClients() {
-  const [clients, menus] = await Promise.all([api('/api/staff/clients-admin'), api('/api/staff/menus')]);
+  let [clients, menus] = await Promise.all([api('/api/staff/clients-admin'), api('/api/staff/menus')]);
   const open = (id, tab) => { state.clientId = id; document.getElementById('client').value = String(id); setArea('workspace', tab); };
+
+  const removed = clients.filter((c) => c.archived_at);
+  clients = clients.filter((c) => !c.archived_at);
+  const removeClient = (c) => {
+    if (!confirm(`Remove ${c.name}?\n\nThey disappear from the client list, their dashboard access is turned off, everyone at ${c.name} is signed out, and ClickUp stops syncing for them.\n\nNothing is deleted: you can restore them under "Removed clients".`)) return;
+    act(() => api(`/api/staff/clients/${c.id}/archive`, {}), `${c.name} removed`).then(async () => {
+      if (state.clientId === c.id) state.clientId = null;
+      await loadClients(); render();
+    });
+  };
+  const deleteForGood = (c) => {
+    const typed = prompt(`Delete ${c.name} permanently?\n\nThis erases their points history, work items, logins, links and settings. It cannot be undone (the audit log keeps a note that it happened).\n\nType the client's name to confirm:`);
+    if (typed == null) return;
+    act(() => api(`/api/staff/clients/${c.id}/delete`, { confirmName: typed }), `${c.name} deleted`).then(() => render());
+  };
+  const removedList = removed.length ? h('details', { class: 'card removed-clients' },
+    h('summary', {}, `Removed clients (${removed.length})`),
+    h('p', { class: 'muted small' }, 'Hidden from the app and not syncing. Restore brings a client back (turn their access on again afterwards); Delete permanently erases them.'),
+    h('table', {}, h('tbody', {}, removed.map((c) => h('tr', {},
+      h('td', {}, h('strong', {}, c.name), h('div', { class: 'muted small' }, `Removed ${fmtDate(c.archived_at)}`)),
+      h('td', { class: 'row-actions' },
+        h('button', { onclick: () => act(() => api(`/api/staff/clients/${c.id}/restore`, {}), `${c.name} restored`).then(async () => { await loadClients(); render(); }) }, 'Restore'),
+        h('button', { class: 'danger', onclick: () => deleteForGood(c) }, 'Delete permanently'))))))) : null;
 
   const list = clients.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['Client', 'Contract term', 'Allocated', 'Menu', 'Setup', ''].map((t) => h('th', {}, t)))),
@@ -673,11 +696,12 @@ async function renderClients() {
       return h('tr', {},
         h('td', {}, h('strong', {}, c.name), c.aliases.length ? h('div', { class: 'muted small' }, `Also known as: ${c.aliases.join(', ')}`) : null),
         h('td', {}, `${fmtDate(c.term_start)} – ${fmtDate(c.term_end)}`),
-        h('td', { class: 'num' }, `${c.allocated} pts`), h('td', {}, c.menu_code || '—'),
+        h('td', { class: 'num' }, `${num(c.allocated)} ${c.unit === 'hours' ? 'hrs' : 'pts'}`), h('td', {}, c.menu_code || '—'),
         h('td', { class: 'small' }, todo.length ? h('span', { class: 'status invited' }, `To do: ${todo.join(', ')}`) : h('span', { class: 'status active' }, 'Live')),
         h('td', { class: 'row-actions' },
           h('button', { class: 'secondary', onclick: () => open(c.id, 'months') }, 'Open'),
-          h('button', { onclick: () => editClient(c) }, 'Edit')));
+          h('button', { onclick: () => editClient(c) }, 'Edit'),
+          h('button', { class: 'danger', onclick: () => removeClient(c) }, 'Remove')));
     })))) : h('div', { class: 'empty' }, h('p', {}, 'No clients yet. Add your first one below.'));
 
   // Add-client form
@@ -737,7 +761,7 @@ async function renderClients() {
     } catch (ex) { toast(ex.message, 'error'); }
   });
 
-  return h('div', {}, renderFinder(), h('section', { class: 'card' }, h('h2', {}, `Clients (${clients.length})`), list), form);
+  return h('div', {}, renderFinder(), h('section', { class: 'card' }, h('h2', {}, `Clients (${clients.length})`), list), removedList, form);
 }
 
 // Find every client's points tracker in ClickUp and set them all up in one go.
