@@ -53,7 +53,7 @@ async function refreshFeeds(db, adapter, { clientId = null } = {}) {
     try {
       const approvals = f.kind === 'collaboration';
       const tasks = await adapter.fetchTasks({ mappings: [{ source_type: MAPPING[f.scope || 'list'], value: f.list_id }], since: null, includeClosed: !approvals });
-      // People at this client who have a login here: tasks assigned to them count as "waiting on you".
+      // Who it's assigned to is recorded for reference only; the Status alone decides what waits on the client.
       const clientEmails = new Set(db.prepare('SELECT lower(email) e FROM users WHERE client_id = ?').all(f.client_id).map((r) => r.e));
       // Someone at the client: a login for this client, or any assignee who isn't on the LeadG2 team
       // (the client's people are in their ClickUp space as guests before they ever get a login here).
@@ -73,7 +73,8 @@ async function refreshFeeds(db, adapter, { clientId = null } = {}) {
           const assigned = (t.assignees || []).some(isClientPerson);
           if (approvals) {
             // Approvals watch whole spaces, so keep only what's waiting on the client.
-            if (isClosed(t) || NOT_YET.test(status || '') || !(WAITING.test(status || '') || assigned)) continue;
+            // Only the task's Status decides what waits on the client.
+            if (isClosed(t) || !itemAction({ status })) continue;
           } else if (t.parent) continue; // steps under a piece of content aren't shown on the calendar
           ins.run(f.id, String(t.id), String(t.name || '').trim(), status || null, (t.status && t.status.type) || null,
             msToDate(t.due_date || t.start_date), t.url || `https://app.clickup.com/t/${t.id}`, t.list && t.list.id ? String(t.list.id) : (f.scope === 'list' ? f.list_id : null), assigned ? 1 : 0);
@@ -96,21 +97,20 @@ function calendarStage(status, type) {
   if (/(progress|draft|writing|design|revision|edit)/.test(s)) return 'in_progress';
   return 'planned';
 }
-const WAITING = /(ready for review|client review|client approval|client feedback|pending client|awaiting|waiting on client|needs approval|for approval|pending approval)/i;
+const WAITING = /(^\s*ready\s*$|ready for (review|client|you|approval)|client review|client approval|client feedback|pending client|awaiting|waiting on client|needs approval|for approval|pending approval)/i;
 // Not with the client yet (or back with LeadG2): never shown as waiting.
 const NOT_YET = /(not ready|ready to start|under revision|revision needed|internal)/i;
-// Tasks that are a to-do for the client rather than something to approve.
-const TODO_NAME = /^\s*(submit|send|provide|share|complete|fill|upload|schedule|book|sign up|register|confirm|add|update|grant|invite|connect)\b/i;
 function internalDomains() {
   return String(process.env.INTERNAL_EMAIL_DOMAINS || 'leadg2.com,thecenterforsalesstrategy.com').toLowerCase().split(',').map((d) => d.trim()).filter(Boolean);
 }
-/** What the client does with an item: 'review' (approve / request changes), 'assigned' (mark done), or null. */
+/**
+ * Whether an item waits on the client, from its ClickUp Status alone (who it's assigned to and its name don't
+ * matter): "ready", "client review", "ready for review" and similar → 'review' (Approve / Request changes).
+ */
 function itemAction(i) {
   const status = String(i.status || '');
   if (NOT_YET.test(status)) return null;
-  if (WAITING.test(status)) return 'review';
-  if (!i.assigned_to_client) return null;
-  return /^ready\b/i.test(status) && !TODO_NAME.test(i.title || '') ? 'review' : 'assigned';
+  return WAITING.test(status) ? 'review' : null;
 }
 
 /** What the client sees. Allow-listed fields only. */

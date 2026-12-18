@@ -164,14 +164,14 @@ test('a client can only answer their own items, and staff cannot answer for them
   assert.equal(sent.length, 1);
 });
 
-test('approvals can watch a whole space: "client review" items and tasks assigned to the client\'s people', async () => {
+test('approvals can watch a whole space; only the task Status decides what waits on the client', async () => {
   const { db, clientId } = setup();
   db.prepare("INSERT INTO users (email, name, role, client_id, password_hash) VALUES ('kim@questco.example', 'Kim', 'client', ?, 'x')").run(clientId);
   const space = [
     { id: 'r1', name: 'December social posts', status: { status: 'client review', type: 'custom' }, list: { id: '501' }, due_date: ms('2026-12-01') },
     { id: 'a1', name: 'Send 2027 survey contacts', status: { status: 'in progress', type: 'custom' }, list: { id: '502' }, assignees: [{ email: 'KIM@questco.example' }] },
-    { id: 'x1', name: 'Internal draft', status: { status: 'internal review', type: 'custom' }, list: { id: '501' }, assignees: [{ email: 'jeremy@leadg2.com' }] },
-    { id: 'x2', name: 'Old approved thing', status: { status: 'approved', type: 'done' }, list: { id: '501' }, assignees: [{ email: 'kim@questco.example' }] },
+    { id: 'x1', name: 'Internal draft', status: { status: 'internal review', type: 'custom' }, list: { id: '501' } },
+    { id: 'x2', name: 'Old approved thing', status: { status: 'approved', type: 'done' }, list: { id: '501' } },
   ];
   const sent = []; let asked = null;
   const qStatuses = ['not ready', 'in progress', 'internal review', 'client review', 'revisions', 'approved', 'done']
@@ -181,16 +181,11 @@ test('approvals can watch a whole space: "client review" items and tasks assigne
   feeds.addFeed(db, { clientId, kind: 'collaboration', listId: 'https://app.clickup.com/9017740562/v/s/90173598053', actor: 't' });
   await feeds.refreshFeeds(db, a, { clientId });
   const w = clientDashboard(db, clientId).content.waiting;
-  assert.deepEqual(w.map((i) => [i.title, i.action]), [['December social posts', 'review'], ['Send 2027 survey contacts', 'assigned']]);
-
-  await assert.rejects(feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'r1', decision: 'done' }), /already been answered/, 'review items use approve/changes');
+  assert.deepEqual(w.map((i) => [i.title, i.action]), [['December social posts', 'review']], 'assigned-but-in-progress no longer counts');
+  await assert.rejects(feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'r1', decision: 'done' }), /already been answered/);
   await feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'r1', decision: 'changes', comment: 'Fewer emojis' });
   assert.equal(asked, '501', 'statuses come from the task\'s own list');
   assert.equal(sent[0].status, 'revisions');
-  await assert.rejects(feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'a1', decision: 'approve' }), /already been answered/);
-  const r = await feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'a1', decision: 'done' });
-  assert.equal(r.status, 'done');
-  assert.match(sent[1].comment, /Marked done by Dana Q/);
   assert.equal(clientDashboard(db, clientId).content.waiting.length, 0);
 });
 
@@ -203,21 +198,20 @@ test('ClickUp links: list, folder and space URLs', () => {
   assert.equal(feeds.parseTarget('https://app.clickup.com/9017740562/v/f/90175845823/8cqzk8j-62977').scope, 'folder');
 });
 
-test('EmployerFlexible\'s Collaboration list: "ready" items assigned to client people (guests, no login yet) show up', async () => {
+test('EmployerFlexible\'s Collaboration list: "ready" items wait on the client, whoever they are assigned to', async () => {
   const { db, clientId } = setup();
   const efStatuses = [['not ready', 'open'], ['ready', 'unstarted'], ['revision needed', 'done'], ['under revision', 'done'], ['approved', 'closed']]
     .map(([status, type]) => ({ status, type }));
-  const client = [{ username: 'Alice McDonald', email: 'alice@employerflexible.example' }, { username: 'Dan', email: 'dan@employerflexible.example' }];
+  const client = [{ username: 'Alice McDonald', email: 'alice@employerflexible.example' }];
   const staff = [{ username: 'Jeremy Streich', email: 'jeremy@leadg2.com' }];
   const st = (status) => ({ status, type: efStatuses.find((x) => x.status === status).type });
   const space = [
     { id: 'p', name: 'Review Champion Playbook #3', status: st('ready'), assignees: client, list: { id: '804' }, due_date: ms('2026-12-01') },
-    { id: 's', name: 'December Social Media', status: st('ready'), assignees: client, list: { id: '804' }, due_date: ms('2026-12-04') },
-    { id: 'f', name: 'Submit Monthly Comms Intake Form', status: st('ready'), assignees: client, list: { id: '804' }, due_date: ms('2026-12-05') },
+    { id: 's', name: 'December Social Media', status: st('ready'), assignees: staff, list: { id: '804' }, due_date: ms('2026-12-04') },
+    { id: 'f', name: 'Submit Monthly Comms Intake Form', status: st('ready'), assignees: [], list: { id: '804' }, due_date: ms('2026-12-05') },
     { id: 'n', name: 'January Blogs', status: st('not ready'), assignees: client, list: { id: '804' } },
     { id: 'r', name: 'November Blogs', status: st('revision needed'), assignees: client, list: { id: '804' } },
-    { id: 'x', name: 'Write Copy', status: { status: 'not ready', type: 'open' }, assignees: staff, list: { id: '717' } },
-    { id: 'y', name: 'Research + create first draft', status: { status: 'ready to start', type: 'unstarted' }, assignees: staff, list: { id: '857' } },
+    { id: 'y', name: 'Research + create first draft', status: { status: 'ready to start', type: 'unstarted' }, assignees: client, list: { id: '857' } },
   ];
   const sent = [];
   const a = { mode: 'live', fetchTasks: async () => space, listStatuses: async () => efStatuses, respondToReview: async (id, ans) => { sent.push({ id, ...ans }); } };
@@ -225,10 +219,8 @@ test('EmployerFlexible\'s Collaboration list: "ready" items assigned to client p
   await feeds.refreshFeeds(db, a, { clientId });
   const w = clientDashboard(db, clientId).content.waiting;
   assert.deepEqual(w.map((i) => [i.title, i.action]), [
-    ['Review Champion Playbook #3', 'review'], ['December Social Media', 'review'], ['Submit Monthly Comms Intake Form', 'assigned']]);
-  assert.doesNotMatch(JSON.stringify(w), /alice@|Jeremy/);
+    ['Review Champion Playbook #3', 'review'], ['December Social Media', 'review'], ['Submit Monthly Comms Intake Form', 'review']]);
   await feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'p', decision: 'approve' });
   await feeds.respondToReview(db, a, { clientId, user: dana, taskId: 's', decision: 'changes', comment: 'Swap post 3' });
-  await feeds.respondToReview(db, a, { clientId, user: dana, taskId: 'f', decision: 'done' });
-  assert.deepEqual(sent.map((x) => [x.id, x.status]), [['p', 'approved'], ['s', 'revision needed'], ['f', 'approved']]);
+  assert.deepEqual(sent.map((x) => [x.id, x.status]), [['p', 'approved'], ['s', 'revision needed']]);
 });

@@ -453,7 +453,7 @@ function renderFeedsCard(o) {
   return h('section', { class: 'card' },
     h('div', { class: 'toolbar' }, h('h2', {}, 'Shown on the client dashboard'),
       live && o.feeds.length ? h('button', { onclick: () => act(() => api(`/api/staff/clients/${state.clientId}/feeds/refresh`, {}), 'Refreshed from ClickUp') }, 'Refresh now') : null),
-    h('p', { class: 'muted small' }, 'Editorial calendar: the client\'s blog/content calendar list. Waiting on you: pick the client\'s whole space. Anything in a review status ("client review", "ready for review") or assigned to someone with a login for this client shows up, and they can approve, request changes or mark it done right here; the answer is written back to ClickUp. Only titles and dates are shown, never descriptions or comments. Refreshed every 30 minutes.'),
+    h('p', { class: 'muted small' }, 'Editorial calendar: the client\'s blog/content calendar list. Waiting on you: pick the client\'s whole space. The ClickUp Status alone decides: anything set to "ready", "client review", "ready for review" or similar shows up (whoever it is assigned to), and the client can approve or request changes right here; the answer is written back to ClickUp. Only titles and dates are shown, never descriptions or comments. Refreshed every 30 minutes.'),
     o.feeds.length ? h('table', {}, h('tbody', {}, o.feeds.map((f) => h('tr', {},
       h('td', {}, h('strong', {}, KIND[f.kind])), h('td', { class: 'small' }, `${{ space: 'Whole space', folder: 'Folder', list: 'List' }[f.scope || 'list']} ${f.list_id}${f.label ? ` · ${f.label}` : ''}`),
       h('td', { class: 'small' }, f.last_error ? h('span', { class: 'error' }, f.last_error) : `${f.items} items · updated ${fmtDateTime(f.refreshed_at)}`),
